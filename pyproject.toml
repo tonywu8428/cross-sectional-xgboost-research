@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leakage-aware-ranking"
+version = "0.1.0"
+description = "Leakage-aware cross-sectional XGBoost research pipeline"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26,<3",
+  "pandas>=2.1,<3",
+  "pyarrow>=14,<20",
+  "scikit-learn>=1.4,<2",
+  "scipy>=1.11,<2",
+  "xgboost>=2.1,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+report = ["matplotlib>=3.8,<4", "jinja2>=3.1,<4", "nbformat>=5.10,<6"]
+live = ["yfinance>=0.2,<1"]
+
+[project.scripts]
+larank = "leakage_aware_ranking.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

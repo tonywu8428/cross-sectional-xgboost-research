@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>防資料洩漏的 XGBoost 橫截面選股研究</title>
+  <style>
+    :root { color-scheme: light; --ink:#182027; --muted:#5b6670; --line:#d8dee3; --paper:#ffffff; --soft:#f3f6f7; --green:#166534; --gold:#9a6700; --red:#a61b1b; --blue:#1f5a7a; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; letter-spacing:0; }
+    header { border-bottom:1px solid var(--line); background:var(--soft); }
+    .wrap { width:min(1120px, calc(100% - 32px)); margin:0 auto; }
+    header .wrap { padding:34px 0 28px; }
+    h1 { margin:0 0 8px; max-width:850px; font-size:32px; line-height:1.15; letter-spacing:0; }
+    h2 { margin:0 0 14px; font-size:20px; letter-spacing:0; }
+    p { margin:0 0 12px; }
+    .eyebrow { color:var(--blue); font-size:13px; font-weight:700; text-transform:uppercase; }
+    .subtitle { max-width:840px; color:var(--muted); }
+    .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-bottom:1px solid var(--line); }
+    .metric { min-height:88px; padding:18px; border-right:1px solid var(--line); }
+    .metric:last-child { border-right:0; }
+    .metric span { display:block; color:var(--muted); font-size:12px; }
+    .metric strong { display:block; margin-top:4px; font-size:20px; overflow-wrap:anywhere; }
+    main { padding:30px 0 54px; }
+    section { padding:24px 0; border-bottom:1px solid var(--line); }
+    .conclusion { max-width:900px; padding-left:14px; border-left:4px solid var(--gold); font-size:17px; }
+    .section-note { max-width:820px; color:var(--muted); }
+    .table-scroll { overflow-x:auto; border:1px solid var(--line); }
+    table { width:100%; border-collapse:collapse; min-width:680px; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+    th { background:var(--soft); font-size:12px; text-transform:uppercase; }
+    tr:last-child td { border-bottom:0; }
+    ul { margin:0; padding-left:20px; }
+    li { margin:7px 0; }
+    details { margin-top:12px; }
+    summary { cursor:pointer; font-weight:700; }
+    .detail-table { margin-top:12px; }
+    pre { overflow:auto; padding:14px; background:#111827; color:#e5e7eb; font-size:12px; }
+    .status { display:inline-block; padding:3px 7px; border:1px solid var(--line); background:white; font-size:12px; }
+    @media (max-width:760px) { h1{font-size:26px} .metrics{grid-template-columns:repeat(2,minmax(0,1fr))} .metric:nth-child(2){border-right:0} .metric{border-bottom:1px solid var(--line)} }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="eyebrow">研究用途 · 資料覆蓋受限</p>
+      <h1>防資料洩漏的 XGBoost 橫截面選股研究</h1>
+      <p class="subtitle">在相同股票池、日期、持有期與成本下，公平檢驗 XGBoost 是否比傳統動能提供更多可靠的選股資訊。研究成功不以漂亮報酬為必要條件。</p>
+    </div>
+  </header>
+  <div class="wrap metrics"><div class="metric"><span>每週訊號日</span><strong>288</strong></div><div class="metric"><span>每週合格股票中位數</span><strong>479</strong></div><div class="metric"><span>主要模型</span><strong>XGBoost 橫截面排名</strong></div><div class="metric"><span>主要交易成本假設</span><strong>單邊 10 bps（0.10%）</strong></div></div>
+  <main class="wrap">
+    <section>
+      <h2>白話結論</h2>
+      <p class="conclusion">XGBoost 有學到一些正向排序資訊，平均 Rank IC 為 0.0345，但 95% 信賴區間 [-0.0086, 0.0784] 跨過 0，因此還不能排除只是樣本運氣。較簡單的 Ridge 排名能力更高（0.0587），12-1 動能的固定名目 cohort P&amp;L 也高於 XGBoost（54.06% 對 34.99%）。結論不是 XGBoost 完全無效，而是它目前尚未證明比簡單基準更好。</p>
+    </section>
+    <section>
+      <h2>2025 年後的保留時序評估</h2>
+      <p class="section-note">Rank IC 是主要證據，用來衡量模型排序與後來真實報酬排序的一致程度。固定名目 cohort P&amp;L 僅供同條件比較，已計入單邊 10 bps 成本；它不是實際投資組合的淨值報酬。</p>
+      <div class="table-scroll"><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>方法</th>
+      <th>有效評估週數</th>
+      <th>平均 Rank IC</th>
+      <th>95% 信賴區間下限</th>
+      <th>95% 信賴區間上限</th>
+      <th>固定名目 cohort P&amp;L 加總</th>
+      <th>無法計算 P&amp;L 的週數</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>合格股票等權平均</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1836</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>12-1 動能</td>
+      <td>75.0</td>
+      <td>0.0381</td>
+      <td>-0.0175</td>
+      <td>0.0914</td>
+      <td>0.5406</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <td>6-1 動能</td>
+      <td>75.0</td>
+      <td>0.0056</td>
+      <td>-0.0593</td>
+      <td>0.0600</td>
+      <td>0.4067</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <td>綜合動能分數</td>
+      <td>75.0</td>
+      <td>0.0203</td>
+      <td>-0.0440</td>
+      <td>0.0714</td>
+      <td>0.4477</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>Ridge 排名模型</td>
+      <td>75.0</td>
+      <td>0.0587</td>
+      <td>0.0132</td>
+      <td>0.1082</td>
+      <td>0.3596</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>標普 500 ETF（SPY）</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.2433</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>XGBoost 排名模型</td>
+      <td>75.0</td>
+      <td>0.0345</td>
+      <td>-0.0086</td>
+      <td>0.0784</td>
+      <td>0.3499</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>XGBoost 原始報酬模型</td>
+      <td>75.0</td>
+      <td>0.0380</td>
+      <td>-0.0084</td>
+      <td>0.0897</td>
+      <td>0.3671</td>
+      <td>5</td>
+    </tr>
+  </tbody>
+</table></div>
+    </section>
+    <section>
+      <h2>XGBoost 與動能的差異診斷</h2>
+      <p class="section-note">在相同合格股票、日期與結果下，檢查 XGBoost 是否只是複製動能。重疊率約 8.4%，表示兩者選股很不一樣；但 XGBoost 獨有選股平均落後約 0.64 個百分點。</p>
+      <div class="table-scroll"><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>排除動能分數後的 Rank IC</th>
+      <th>95% 信賴區間下限</th>
+      <th>95% 信賴區間上限</th>
+      <th>與動能前 10% 選股重疊率</th>
+      <th>XGBoost 獨有選股相對動能的報酬差</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>0.0370</td>
+      <td>-0.0040</td>
+      <td>0.0794</td>
+      <td>0.0838</td>
+      <td>-0.0064</td>
+    </tr>
+  </tbody>
+</table></div>
+      <details><summary>展開 2024 開發期與完整診斷表</summary><div class="table-scroll detail-table"><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>方法</th>
+      <th>評估期間</th>
+      <th>有效週數</th>
+      <th>平均 Rank IC</th>
+      <th>IC 區間下限</th>
+      <th>IC 區間上限</th>
+      <th>排除動能分數後 Rank IC</th>
+      <th>排除動能後區間下限</th>
+      <th>排除動能後區間上限</th>
+      <th>與動能前 10% 重疊率</th>
+      <th>XGBoost 獨有選股報酬差</th>
+      <th>固定名目 cohort P&amp;L 加總</th>
+      <th>無法計算 P&amp;L 週數</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>合格股票等權平均</td>
+      <td>2024 開發期</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1317</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>合格股票等權平均</td>
+      <td>2025+ 保留時序評估</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1836</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>12-1 動能</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>0.0506</td>
+      <td>-0.0138</td>
+      <td>0.0964</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.2833</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>12-1 動能</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0381</td>
+      <td>-0.0175</td>
+      <td>0.0914</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.5406</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <td>6-1 動能</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>-0.0069</td>
+      <td>-0.0634</td>
+      <td>0.0316</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1381</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>6-1 動能</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0056</td>
+      <td>-0.0593</td>
+      <td>0.0600</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.4067</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <td>綜合動能分數</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>0.0215</td>
+      <td>-0.0376</td>
+      <td>0.0752</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1696</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>綜合動能分數</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0203</td>
+      <td>-0.0440</td>
+      <td>0.0714</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.4477</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>Ridge 排名模型</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>0.0312</td>
+      <td>-0.0159</td>
+      <td>0.0800</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.1946</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>Ridge 排名模型</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0587</td>
+      <td>0.0132</td>
+      <td>0.1082</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.3596</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>標普 500 ETF（SPY）</td>
+      <td>2024 開發期</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.2157</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>標普 500 ETF（SPY）</td>
+      <td>2025+ 保留時序評估</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.2433</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>XGBoost 排名模型</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>0.0324</td>
+      <td>-0.0026</td>
+      <td>0.0693</td>
+      <td>0.0376</td>
+      <td>-0.0007</td>
+      <td>0.0717</td>
+      <td>0.0757</td>
+      <td>0.0016</td>
+      <td>0.1879</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>XGBoost 排名模型</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0345</td>
+      <td>-0.0086</td>
+      <td>0.0784</td>
+      <td>0.0370</td>
+      <td>-0.0040</td>
+      <td>0.0794</td>
+      <td>0.0838</td>
+      <td>-0.0064</td>
+      <td>0.3499</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>XGBoost 原始報酬模型</td>
+      <td>2024 開發期</td>
+      <td>52.0</td>
+      <td>0.0236</td>
+      <td>-0.0189</td>
+      <td>0.0616</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.2085</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>XGBoost 原始報酬模型</td>
+      <td>2025+ 保留時序評估</td>
+      <td>75.0</td>
+      <td>0.0380</td>
+      <td>-0.0084</td>
+      <td>0.0897</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>n/a</td>
+      <td>0.3671</td>
+      <td>5</td>
+    </tr>
+  </tbody>
+</table></div></details>
+    </section>
+    <section>
+      <h2>資料覆蓋檢查</h2>
+      <p class="section-note">合格率只使用訊號當下已知的價格歷史；結果覆蓋率則檢查 20 個交易日後是否已有可用賣出價格，不能反過來影響當初是否選股。</p>
+      <div class="table-scroll"><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>訊號日期</th>
+      <th>當時指數成分股數</th>
+      <th>訊號當下合格股票數</th>
+      <th>已有 20 日結果的股票數</th>
+      <th>訊號當下合格率</th>
+      <th>20 日結果覆蓋率</th>
+      <th>通過訊號資料門檻</th>
+      <th>通過結果覆蓋檢查</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>2026-04-24</td>
+      <td>503</td>
+      <td>501</td>
+      <td>501</td>
+      <td>0.996024</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-05-01</td>
+      <td>503</td>
+      <td>501</td>
+      <td>501</td>
+      <td>0.996024</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-05-08</td>
+      <td>503</td>
+      <td>502</td>
+      <td>502</td>
+      <td>0.998012</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-05-15</td>
+      <td>503</td>
+      <td>502</td>
+      <td>502</td>
+      <td>0.998012</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-05-22</td>
+      <td>503</td>
+      <td>502</td>
+      <td>502</td>
+      <td>0.998012</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-05-29</td>
+      <td>503</td>
+      <td>502</td>
+      <td>502</td>
+      <td>0.998012</td>
+      <td>1.000000</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-06-05</td>
+      <td>503</td>
+      <td>501</td>
+      <td>500</td>
+      <td>0.996024</td>
+      <td>0.998004</td>
+      <td>True</td>
+      <td>True</td>
+    </tr>
+    <tr>
+      <td>2026-06-12</td>
+      <td>503</td>
+      <td>501</td>
+      <td>0</td>
+      <td>0.996024</td>
+      <td>0.000000</td>
+      <td>True</td>
+      <td>False</td>
+    </tr>
+    <tr>
+      <td>2026-06-18</td>
+      <td>503</td>
+      <td>501</td>
+      <td>0</td>
+      <td>0.996024</td>
+      <td>0.000000</td>
+      <td>True</td>
+      <td>False</td>
+    </tr>
+    <tr>
+      <td>2026-06-26</td>
+      <td>503</td>
+      <td>501</td>
+      <td>0</td>
+      <td>0.996024</td>
+      <td>0.000000</td>
+      <td>True</td>
+      <td>False</td>
+    </tr>
+    <tr>
+      <td>2026-07-02</td>
+      <td>503</td>
+      <td>500</td>
+      <td>0</td>
+      <td>0.994036</td>
+      <td>0.000000</td>
+      <td>True</td>
+      <td>False</td>
+    </tr>
+    <tr>
+      <td>2026-07-09</td>
+      <td>503</td>
+      <td>0</td>
+      <td>0</td>
+      <td>0.000000</td>
+      <td>n/a</td>
+      <td>False</td>
+      <td>False</td>
+    </tr>
+  </tbody>
+</table></div>
+    </section>
+    <section>
+      <h2>已知限制</h2>
+      <ul><li>S&amp;P 500 歷史成分資料來自社群維護來源，不是官方授權的完整時點資料。</li><li>Yahoo 對下市、併購及歷史股票代碼的價格覆蓋不完整。</li><li>2021 年後涵蓋的獨立市場環境有限，因此風險與損益數字只能作描述性比較。</li><li>若入選股票缺少預定賣出價格，該週 cohort 會明確標為無效，不會悄悄刪除。</li></ul>
+    </section>
+    <section>
+      <h2>欄位怎麼讀</h2>
+      <p><span class="status">Rank IC</span> 正數代表模型排序方向大致正確，越高越好。信賴區間若跨過 0，表示目前樣本仍無法排除結果來自運氣。</p>
+      <p><span class="status">95% 信賴區間</span> 將相鄰週一起重抽樣，估計平均 Rank IC 的合理不確定範圍；不是指模型有 95% 機率獲利。</p>
+      <p><span class="status">cohort P&amp;L</span> 每週挑出的股票視為一批 cohort，以初始資本 25% 的固定名目計算損益後加總。沒有追蹤逐批淨值與再投資，不能當成累積投資報酬率。</p>
+      <p><span class="status">百分點</span> 例如 2.47% 減 1.83% 等於 0.64 個百分點；不是相對少 0.64%。</p>
+      <details><summary>展開執行摘要與設定</summary><pre>{
+  &quot;research_scope&quot;: &quot;coverage-restricted historical methodology study&quot;,
+  &quot;primary_model&quot;: &quot;XGBoost percentile regression&quot;,
+  &quot;signal_dates&quot;: 288,
+  &quot;passing_signal_dates&quot;: 269,
+  &quot;median_eligible&quot;: 479,
+  &quot;headline_cost&quot;: &quot;10 bps / side&quot;,
+  &quot;conclusion&quot;: &quot;XGBoost percentile regression has positive held-out mean Rank IC (0.0345) and orthogonalized-score IC versus momentum (0.0370), but its Rank IC interval [-0.0086, 0.0784] crosses zero. Ridge ranks better (0.0587), the raw-return XGBoost ablation is similar (0.0380), and the 12-1 momentum fixed-notional cohort P&amp;L exceeds XGBoost (54.06% vs 34.99%). V1 therefore does not establish XGBoost superiority; it identifies a weak, distinct, uncertain signal worth diagnosing rather than promoting as live Alpha.&quot;,
+  &quot;membership_sha256&quot;: &quot;77b1c3defa36069c375ab560bf3afadad7097d7c833aff9bbcb27048b89d2c44&quot;,
+  &quot;config&quot;: {
+    &quot;membership_path&quot;: &quot;sp500_membership_intervals.csv&quot;,
+    &quot;ohlcv_cache_dir&quot;: &quot;&lt;local-ohlcv-cache&gt;&quot;,
+    &quot;spy_ticker&quot;: &quot;SPY&quot;,
+    &quot;minimum_history_sessions&quot;: &quot;252&quot;,
+    &quot;exit_sessions_after_entry&quot;: &quot;20&quot;,
+    &quot;minimum_signal_date&quot;: &quot;2021-01-01&quot;,
+    &quot;minimum_eligibility_coverage&quot;: &quot;0.9&quot;,
+    &quot;minimum_outcome_coverage&quot;: &quot;0.95&quot;
+  },
+  &quot;prediction_rows&quot;: 128807
+}</pre></details>
+    </section>
+  </main>
+</body>
+</html>
